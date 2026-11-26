@@ -5,6 +5,7 @@ metadata:
   name: traefik-crd
   namespace: kube-system
 spec:
+  bootstrap: true
   forceConflicts: true
   failurePolicy: retry
   chart: https://%{KUBERNETES_API}%/static/charts/traefik-crd-41.6.101+up42.4.1.tgz
@@ -15,6 +16,7 @@ metadata:
   name: traefik
   namespace: kube-system
 spec:
+  bootstrap: true
   forceConflicts: true
   failurePolicy: retry
   chart: https://%{KUBERNETES_API}%/static/charts/traefik-42.4.101+up42.4.1.tgz

@@ -20,13 +20,32 @@ func Test_DockerGatewayAPI(t *testing.T) {
 	RunSpecs(t, "Gateway API Docker Test Suite")
 }
 
-var _ = Describe("Gateway API Tests", Ordered, func() {
+var _ = DescribeTableSubtree("Gateway API Tests", Ordered, func(controlPlaneOnly bool) {
+	var failed bool
+
+	AfterEach(func() {
+		failed = failed || CurrentSpecReport().Failed()
+	})
+
+	AfterAll(func() {
+		if failed {
+			AddReportEntry("describe", docker.DescribeNodesAndPods(config))
+			AddReportEntry("docker-containers", docker.ListContainers())
+			AddReportEntry("docker-logs", docker.TailDockerLogs(1000, config.Servers))
+		}
+		if config != nil && (*ci || !failed) {
+			Expect(config.Cleanup()).To(Succeed())
+		}
+	})
 
 	Context("Setup Cluster", func() {
 		It("should provision a server", func() {
 			var err error
 			config, err = docker.NewTestConfig(GinkgoTB(), *k3sImage)
 			Expect(err).NotTo(HaveOccurred())
+			if controlPlaneOnly {
+				config.ServerYaml = `node-taint: ["node-role.kubernetes.io/control-plane:NoSchedule"]`
+			}
 			Expect(config.ProvisionServers(1)).To(Succeed())
 			Eventually(func() error {
 				return tests.CheckDefaultDeployments(config.KubeconfigFile)
@@ -60,6 +79,11 @@ var _ = Describe("Gateway API Tests", Ordered, func() {
 		It("should deploy a backend and an HTTPRoute", func() {
 			_, err := config.DeployWorkload("gatewayapi.yaml")
 			Expect(err).NotTo(HaveOccurred(), "failed to apply gateway API workload")
+			if controlPlaneOnly {
+				cmd := `kubectl patch deployment gatewayapi-echo -n kube-system --type=strategic -p '{"spec":{"template":{"spec":{"tolerations":[{"key":"node-role.kubernetes.io/control-plane","operator":"Exists","effect":"NoSchedule"}]}}}}' --kubeconfig=` + config.KubeconfigFile
+				_, err := tests.RunCommand(cmd)
+				Expect(err).NotTo(HaveOccurred(), "failed to patch deployment tolerations: "+cmd)
+			}
 		})
 		It("should accept the HTTPRoute", func() {
 			cmd := "kubectl get httproute gatewayapi-echo -n kube-system -o jsonpath='{.status.parents[0].conditions[?(@.type==\"Accepted\")].status}' --kubeconfig=" + config.KubeconfigFile
@@ -74,20 +98,7 @@ var _ = Describe("Gateway API Tests", Ordered, func() {
 			}, "120s", "5s").Should(Equal("200"), "failed cmd: "+cmd)
 		})
 	})
-})
-
-var failed bool
-var _ = AfterEach(func() {
-	failed = failed || CurrentSpecReport().Failed()
-})
-
-var _ = AfterSuite(func() {
-	if failed {
-		AddReportEntry("describe", docker.DescribeNodesAndPods(config))
-		AddReportEntry("docker-containers", docker.ListContainers())
-		AddReportEntry("docker-logs", docker.TailDockerLogs(1000, config.Servers))
-	}
-	if config != nil && (*ci || !failed) {
-		Expect(config.Cleanup()).To(Succeed())
-	}
-})
+},
+	Entry("untainted server", false),
+	Entry("tainted control-plane server", true),
+)
